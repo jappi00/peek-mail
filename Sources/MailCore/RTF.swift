@@ -1,6 +1,6 @@
 import Foundation
 
-/// Compressed RTF (MS-OXRTFCP) decompression and HTML de-encapsulation (MS-OXRTFEX).
+/// Compressed RTF (MS-OXRTFCP) decompression, HTML de-encapsulation (MS-OXRTFEX) and plain text of native RTF.
 enum RTF {
     private static let prebuffer = Array(
         "{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx".utf8)
@@ -56,8 +56,24 @@ enum RTF {
 
     /// Extracts HTML encapsulated in RTF (`\fromhtml1`). Returns nil for native RTF.
     static func extractHTML(_ rtf: [UInt8]) -> String? {
-        guard let head = String(bytes: rtf.prefix(1024), encoding: .isoLatin1), head.contains("\\fromhtml") else { return nil }
+        isEncapsulatedHTML(rtf) ? content(rtf) : nil
+    }
 
+    /// Text of native RTF without its formatting. Returns nil for encapsulated HTML.
+    static func extractText(_ rtf: [UInt8]) -> String? {
+        isEncapsulatedHTML(rtf) ? nil : content(rtf)?.replacingOccurrences(of: "\r\n", with: "\n")
+    }
+
+    private static func isEncapsulatedHTML(_ rtf: [UInt8]) -> Bool {
+        String(bytes: rtf.prefix(1024), encoding: .isoLatin1)?.contains("\\fromhtml") == true
+    }
+
+    private static let symbols: [String: String] = [
+        "emdash": "—", "endash": "–", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”",
+    ]
+
+    /// Everything that isn't RTF markup: the HTML source if the RTF encapsulates HTML, otherwise the visible text.
+    private static func content(_ rtf: [UInt8]) -> String? {
         struct State {
             var suppressed = false
             var htmlTag = false
@@ -125,9 +141,9 @@ enum RTF {
                         state.skip = false
                     case "htmlrtf":
                         state.suppressed = (param ?? 1) != 0
-                    case "par", "line":
+                    case "par", "line", "row":
                         if emitting() { pending += [13, 10] }
-                    case "tab":
+                    case "tab", "cell":
                         if emitting() { pending.append(9) }
                     case "ansicpg":
                         flush()
@@ -141,6 +157,11 @@ enum RTF {
                             if let scalar = Unicode.Scalar(value) { out.unicodeScalars.append(scalar) }
                         }
                         fallbackToSkip = state.unicodeSkip
+                    case _ where symbols[word] != nil:
+                        if emitting() {
+                            flush()
+                            out += symbols[word]!
+                        }
                     default:
                         if groupStart || state.skip, skipDestinations.contains(word) { state.skip = true }
                     }

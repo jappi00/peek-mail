@@ -42,6 +42,7 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>com.apple.mail.email</string>
+                <string>com.apple.mail.emlx</string>
             </array>
         </dict>
         <dict>
@@ -76,6 +77,23 @@
                 </array>
                 <key>public.mime-type</key>
                 <string>message/rfc822</string>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.apple.mail.emlx</string>
+            <key>UTTypeDescription</key>
+            <string>Apple Mail Message</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>emlx</string>
+                </array>
             </dict>
         </dict>
         <dict>

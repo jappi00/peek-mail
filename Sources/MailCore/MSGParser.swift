@@ -64,10 +64,7 @@ private struct MSGStorage {
     }
 
     func time(_ tag: Int) -> Date? {
-        guard let v = fixed(tag) else { return nil }
-        let ticks = UInt64(CompoundFile.u32(v, 0)) | UInt64(CompoundFile.u32(v, 4)) << 32
-        guard ticks > 0 else { return nil }
-        return Date(timeIntervalSince1970: Double(ticks) / 10_000_000 - 11_644_473_600)
+        fixed(tag).flatMap(CompoundFile.fileTime)
     }
 }
 
@@ -122,9 +119,11 @@ enum MSGParser {
         } else if let html = root.string(0x1013, codepage: codepage) {
             msg.htmlBody = html
         } else if let compressed = root.binary(0x1009),
-                  let rtf = RTF.decompress(compressed),
-                  let html = RTF.extractHTML(rtf) {
-            msg.htmlBody = html
+                  let rtf = RTF.decompress(compressed) {
+            msg.htmlBody = RTF.extractHTML(rtf)
+            if msg.htmlBody == nil, msg.textBody?.trimmed.isEmpty ?? true {
+                msg.textBody = RTF.extractText(rtf) ?? msg.textBody
+            }
         }
 
         for index in root.substorages(prefix: "__attach_version1.0_") {

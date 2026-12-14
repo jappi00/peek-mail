@@ -54,7 +54,7 @@ struct DropPlaceholderView: View {
             }
             Text("Drop Emails Here")
                 .font(.title.bold())
-            Text("Drag .eml or .msg files into this window,\nor open them from Finder.")
+            Text("Drag .eml, .emlx, .msg or winmail.dat files\ninto this window.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
         }

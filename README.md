@@ -6,9 +6,9 @@ Built with SwiftUI. The only third-party dependency is [Sparkle](https://sparkle
 
 ## Features
 
-- **Opens `.eml` and `.msg` files.** Drag them onto the window or Dock icon, use <kbd>⌘O</kbd>, or double-click them in Finder (several files at once work too). Large files open in the background without freezing the window.
+- **Opens `.eml`, `.msg` and Apple Mail's `.emlx` files.** Drag them onto the window or Dock icon, use <kbd>⌘O</kbd>, or double-click them in Finder (several files at once work too). Large files open in the background without freezing the window.
 - **Rendered messages.** HTML mails render with inline images; plain-text mails get clickable links. Attached emails open right inside the viewer.
-- **Outlook `winmail.dat` unpacked.** Mails from Outlook or Exchange that hide their body and attachments in a TNEF `winmail.dat` part show their real content.
+- **Outlook `winmail.dat` unpacked.** Mails from Outlook or Exchange that hide their body and attachments in a TNEF `winmail.dat` part show their real content. A `winmail.dat` you saved on its own opens too: drag it into the window or use <kbd>⌘O</kbd>.
 - **Quick Look.** Press <kbd>Space</kbd> on an `.msg` file in Finder to preview it without opening the app. For `.eml` files macOS uses Apple Mail's preview by default; to use Peek Mail's instead, turn off Mail under *System Settings → General → Login Items & Extensions → Quick Look*.
 - **Find, print and export.** Search inside the message with <kbd>⌘F</kbd>, print with <kbd>⌘P</kbd>, or export as PDF with <kbd>⇧⌘E</kbd>, always with the header (sender, recipients, date, attachments) above the body.
 - **History sidebar.** Every opened mail is kept with sender, subject and date, with search. Re-opening the same file jumps back to its entry instead of adding a duplicate.
@@ -21,7 +21,7 @@ Built with SwiftUI. The only third-party dependency is [Sparkle](https://sparkle
 - **Debugging tools.**
   - *Analysis* view that explains the headers: whether SPF, DKIM and DMARC confirm the sender, the route with the delay at each server, and warnings such as replies going to a different domain. Copy it as a plain-text report.
   - *Headers* view with every header in original order and decoded values for `=?utf-8?…?=` words.
-  - *Source* view with the raw `.eml` source (or extracted data for binary `.msg` files).
+  - *Source* view with the raw `.eml` source (or extracted data for binary `.msg` and `winmail.dat` files).
   - Syntax highlighting for header names, SPF/DKIM/DMARC results, addresses, MIME boundaries, base64 data and HTML tags.
   - Search with match highlighting and <kbd>⌘F</kbd>.
 
@@ -48,7 +48,7 @@ Local builds are signed ad hoc and run without Gatekeeper warnings on the Mac th
 
 ### Open `.eml` files with Peek Mail by default
 
-Peek Mail registers itself for `.eml` and `.msg`, but Apple Mail usually stays the default for `.eml`. To change that, right-click an `.eml` file → **Get Info** → **Open with:** *Peek Mail* → **Change All…**
+Peek Mail registers itself for `.eml`, `.emlx` and `.msg`, but Apple Mail usually stays the default for `.eml`. To change that, right-click an `.eml` file → **Get Info** → **Open with:** *Peek Mail* → **Change All…**
 
 ## Privacy
 
@@ -112,7 +112,8 @@ It needs these repository secrets:
 
 - S/MIME signed or encrypted mails show the `smime.p7m` part as an attachment.
 - Emails attached inside `.msg` files are skipped.
-- `.msg` files that store their body only as RTF are supported, but this path has seen little real-world testing.
+- `.partial.emlx` files don't contain their attachments, because Apple Mail stores those in separate files.
+- Mails that store their body only as RTF are shown as plain text, without formatting, unless the RTF wraps an HTML mail.
 
 Bug reports with (anonymized) sample files are very welcome.
 

@@ -21,7 +21,9 @@ struct HistoryItem: Codable, Identifiable, Hashable {
 @Observable
 final class HistoryStore {
     static let shared = HistoryStore()
-    static let supportedExtensions: Set<String> = ["eml", "msg"]
+    static let mailExtensions: Set<String> = ["eml", "emlx", "msg"]
+    /// Includes .dat for winmail.dat. Other .dat files are rejected when opened.
+    static let supportedExtensions = mailExtensions.union(["dat"])
 
     var items: [HistoryItem] = []
     var selection: UUID?
@@ -65,7 +67,7 @@ final class HistoryStore {
         var failures: [String] = []
         for url in urls {
             guard Self.supportedExtensions.contains(url.pathExtension.lowercased()) else {
-                failures.append("\(url.lastPathComponent): only .eml and .msg files are supported.")
+                failures.append("\(url.lastPathComponent): only .eml, .emlx, .msg and winmail.dat files are supported.")
                 continue
             }
             importsInProgress += 1
@@ -75,6 +77,9 @@ final class HistoryStore {
             let read = await Task.detached(priority: .userInitiated) { () -> Result<(Data, String), Error> in
                 Result {
                     let data = try Data(contentsOf: url)
+                    if url.pathExtension.lowercased() == "dat", !MailParser.isWinmail(data) {
+                        throw MailParserError.invalidFile("this isn't a winmail.dat file from Outlook.")
+                    }
                     return (data, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
                 }
             }.value

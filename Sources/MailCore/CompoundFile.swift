@@ -146,6 +146,13 @@ final class CompoundFile {
         return UInt16(b[o]) | UInt16(b[o + 1]) << 8
     }
 
+    /// Windows FILETIME: 100-nanosecond steps since 1601.
+    static func fileTime(_ b: [UInt8]) -> Date? {
+        let ticks = UInt64(u32(b, 0)) | UInt64(u32(b, 4)) << 32
+        guard ticks > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(ticks) / 10_000_000 - 11_644_473_600)
+    }
+
     static func u32(_ b: [UInt8], _ o: Int) -> UInt32 {
         guard o + 4 <= b.count else { return 0 }
         return UInt32(b[o]) | UInt32(b[o + 1]) << 8 | UInt32(b[o + 2]) << 16 | UInt32(b[o + 3]) << 24

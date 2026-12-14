@@ -96,11 +96,32 @@ public enum MailParserError: LocalizedError {
 public enum MailParser {
     static let oleSignature: [UInt8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
 
+    /// The format is detected from the content, not from a file name.
     public static func parse(data: Data) throws -> MailMessage {
         if data.starts(with: oleSignature) {
             return try MSGParser.parse(data)
         }
-        return EMLParser.parse(data)
+        if isWinmail(data) {
+            guard let message = TNEF.message([UInt8](data)) else {
+                throw MailParserError.invalidFile("This winmail.dat file contains no message or attachments, or it's damaged.")
+            }
+            return message
+        }
+        return EMLParser.parse(unwrapEMLX(data))
+    }
+
+    /// Whether the data is a standalone `winmail.dat` (TNEF) file.
+    public static func isWinmail(_ data: Data) -> Bool {
+        TNEF.isTNEF([UInt8](data.prefix(6)))
+    }
+
+    /// Apple Mail's .emlx files are an .eml preceded by a line with its length and followed by a property list.
+    /// Returns other data unchanged.
+    static func unwrapEMLX(_ data: Data) -> Data {
+        guard let newline = data.prefix(24).firstIndex(of: 10),
+              let line = String(data: data[..<newline], encoding: .ascii),
+              line.first?.isNumber == true, let length = Int(line.trimmed), length > 0 else { return data }
+        return data[(newline + 1)...].prefix(length)
     }
 }
 

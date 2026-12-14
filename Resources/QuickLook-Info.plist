@@ -35,6 +35,7 @@
             <key>QLSupportedContentTypes</key>
             <array>
                 <string>com.apple.mail.email</string>
+                <string>com.apple.mail.emlx</string>
                 <string>com.microsoft.outlook.msg</string>
             </array>
         </dict>

@@ -24,7 +24,7 @@ for path in CommandLine.arguments.dropFirst() {
         print("--- Analysis\n\(HeaderAnalysis(message: m).report)\n---")
         let source = MailParser.sourceText(data: try Data(contentsOf: URL(fileURLWithPath: path)))
         print("Source: \(source.count) chars, starts: \(source.prefix(120).replacingOccurrences(of: "\n", with: "⏎"))")
-        let spans = SourceHighlighter.spans(for: source, isMSGDump: path.lowercased().hasSuffix(".msg"))
+        let spans = SourceHighlighter.spans(for: source, isMSGDump: MailParser.isBinaryFormat(fileExtension: (path as NSString).pathExtension))
         let counts = Dictionary(grouping: spans, by: { "\($0.style)" }).mapValues(\.count)
         print("Highlight: " + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
         let ns = source as NSString

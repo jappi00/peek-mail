@@ -3,7 +3,7 @@ import MailCore
 import QuickLookUI
 import UniformTypeIdentifiers
 
-/// Quick Look preview (Space in Finder) for .eml and .msg files.
+/// Quick Look preview (Space in Finder) for .eml, .emlx and .msg files.
 /// Runs sandboxed without network access, so remote images never load in previews.
 @objc(PreviewProvider)
 final class PreviewProvider: QLPreviewProvider, QLPreviewingController {

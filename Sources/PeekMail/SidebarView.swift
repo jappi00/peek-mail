@@ -1,3 +1,4 @@
+import MailCore
 import SwiftUI
 
 struct SidebarView: View {
@@ -123,7 +124,7 @@ struct HistoryRow: View {
                     .font(.subheadline)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Image(systemName: item.fileName.lowercased().hasSuffix(".msg") ? "doc.fill" : "envelope.fill")
+                    Image(systemName: MailParser.isBinaryFormat(fileExtension: (item.fileName as NSString).pathExtension) ? "doc.fill" : "envelope.fill")
                     Text(item.fileName).lineLimit(1).truncationMode(.middle)
                 }
                 .font(.caption2)

@@ -8,11 +8,16 @@ enum TNEF {
         var htmlBody: String?
         var textBody: String?
         var attachments: [MailAttachment] = []
+        // Usually missing, because the surrounding mail has them in its headers.
+        var subject: String?
+        var from: MailAddress?
+        var date: Date?
     }
 
     private static let signature: UInt32 = 0x223E_9F78
 
     // Attribute IDs (low 16 bits of the attribute tag).
+    private static let attSubject: UInt32 = 0x8004
     private static let attBody: UInt32 = 0x800C
     private static let attMAPIProps: UInt32 = 0x9003
     private static let attOemCodepage: UInt32 = 0x9007
@@ -36,6 +41,7 @@ enum TNEF {
         var offset = 6 // signature (4) + legacy key (2)
         var codepage = String.Encoding.windowsCP1252
         var plainBody: [UInt8]?
+        var plainSubject: [UInt8]?
         var messageProperties: [UInt16: MAPIProperty] = [:]
         var pending: [PendingAttachment] = []
 
@@ -53,6 +59,8 @@ enum TNEF {
                 if value.count >= 4, let encoding = MSGParser.encoding(forWindowsCodepage: Int(CompoundFile.u32(value, 0))) {
                     codepage = encoding
                 }
+            case (1, attSubject):
+                plainSubject = value
             case (1, attBody):
                 plainBody = value
             case (1, attMAPIProps):
@@ -72,15 +80,28 @@ enum TNEF {
 
         var content = Content()
 
-        // Body: HTML if present, else HTML encapsulated in compressed RTF, else plain text.
+        // Body: HTML if present, else HTML encapsulated in compressed RTF, else plain text, else the text of the RTF.
+        let rtf = messageProperties[0x1009]?.binary.flatMap(RTF.decompress)
         if let html = messageProperties[0x1013] {
             let cpid = messageProperties[0x3FDE]?.int.flatMap(MSGParser.encoding(forWindowsCodepage:))
             content.htmlBody = html.string(codepage: cpid ?? .utf8)
-        } else if let rtf = messageProperties[0x1009]?.binary, let decompressed = RTF.decompress(rtf) {
-            content.htmlBody = RTF.extractHTML(decompressed)
+        } else {
+            content.htmlBody = rtf.flatMap(RTF.extractHTML)
         }
         content.textBody = messageProperties[0x1000]?.string(codepage: codepage)
             ?? plainBody.flatMap { cString($0, codepage) }
+        if content.htmlBody == nil, content.textBody?.trimmed.isEmpty ?? true {
+            content.textBody = rtf.flatMap(RTF.extractText) ?? content.textBody
+        }
+
+        func string(_ tag: UInt16) -> String? { messageProperties[tag]?.string(codepage: codepage) }
+        content.subject = string(0x0037) ?? plainSubject.flatMap { cString($0, codepage) }
+        let senderName = string(0x0C1A) ?? string(0x0042)
+        let senderEmail = [0x5D01, 0x0C1F, 0x0065, 0x5D02].lazy.compactMap { string($0) }.first { $0.contains("@") }
+        if senderName != nil || senderEmail != nil {
+            content.from = MailAddress(name: senderName, email: senderEmail)
+        }
+        content.date = messageProperties[0x0039]?.time ?? messageProperties[0x0E06]?.time
 
         for (index, attachment) in pending.enumerated() {
             let props = attachment.properties
@@ -102,6 +123,19 @@ enum TNEF {
         return hasContent ? content : nil
     }
 
+    /// A `winmail.dat` file opened on its own, without the mail it was attached to.
+    static func message(_ bytes: [UInt8]) -> MailMessage? {
+        guard let content = parse(bytes) else { return nil }
+        var message = MailMessage()
+        message.subject = content.subject ?? ""
+        message.from = content.from
+        message.date = content.date
+        message.htmlBody = content.htmlBody
+        message.textBody = content.textBody
+        message.attachments = content.attachments
+        return message
+    }
+
     // MARK: - MAPI properties
 
     struct MAPIProperty {
@@ -117,6 +151,11 @@ enum TNEF {
         var int: Int? {
             guard let value = values.first, value.count >= 4 else { return nil }
             return Int(Int32(bitPattern: CompoundFile.u32(value, 0)))
+        }
+
+        var time: Date? {
+            guard type == 0x0040, let value = values.first, value.count >= 8 else { return nil }
+            return CompoundFile.fileTime(value)
         }
 
         func string(codepage: String.Encoding) -> String? {

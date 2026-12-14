@@ -142,14 +142,14 @@ struct SourceView: View {
     @State private var spans: [SourceHighlighter.Span] = []
     @State private var finder = SourceFinder()
 
-    private var isMSG: Bool { item.storedName.lowercased().hasSuffix(".msg") }
+    private var isBinary: Bool { MailParser.isBinaryFormat(fileExtension: (item.storedName as NSString).pathExtension) }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .foregroundStyle(.secondary)
-                Text(isMSG ? "Extracted data (.msg is a binary format)" : "Raw source")
+                Text(isBinary ? "Extracted data (\(item.storedName.hasSuffix(".msg") ? ".msg" : "winmail.dat") is a binary format)" : "Raw source")
                     .font(.callout)
                     .lineLimit(1)
                 Spacer()
@@ -180,10 +180,10 @@ struct SourceView: View {
         }
         .task {
             let url = HistoryStore.shared.fileURL(for: item)
-            let isMSG = isMSG
+            let isBinary = isBinary
             let loaded = await Task.detached { () -> (String, [SourceHighlighter.Span]) in
                 let text = (try? Data(contentsOf: url)).map(MailParser.sourceText(data:)) ?? "Could not read the file."
-                return (text, SourceHighlighter.spans(for: text, isMSGDump: isMSG))
+                return (text, SourceHighlighter.spans(for: text, isMSGDump: isBinary))
             }.value
             spans = loaded.1
             text = loaded.0

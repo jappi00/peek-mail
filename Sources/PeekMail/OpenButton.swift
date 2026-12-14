@@ -6,6 +6,6 @@ struct OpenButton: View {
         Button { HistoryStore.shared.presentOpenPanel() } label: {
             Label("Open", systemImage: "plus")
         }
-        .help("Open .eml or .msg files")
+        .help("Open .eml, .emlx, .msg or winmail.dat files")
     }
 }

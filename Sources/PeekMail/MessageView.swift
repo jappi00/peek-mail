@@ -472,7 +472,7 @@ struct AttachmentChip: View {
     }
 
     private func open() {
-        if HistoryStore.supportedExtensions.contains((safeFilename as NSString).pathExtension.lowercased()) {
+        if HistoryStore.mailExtensions.contains((safeFilename as NSString).pathExtension.lowercased()) {
             if let url = try? temporaryURL() { HistoryStore.shared.open([url]) } // attached emails open right here
             return
         }
