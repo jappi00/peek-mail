@@ -11,7 +11,7 @@ struct PeekMailApp: App {
         Window("Peek Mail", id: "main") {
             ContentView()
                 .environment(store)
-                .frame(minWidth: 780, minHeight: 500)
+                .frame(minWidth: 860, minHeight: 500)
         }
         .commands {
             CommandGroup(replacing: .appInfo) {

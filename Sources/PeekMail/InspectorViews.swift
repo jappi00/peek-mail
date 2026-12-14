@@ -3,7 +3,7 @@ import MailCore
 import SwiftUI
 
 enum MessageViewMode: String, CaseIterable {
-    case message, headers, source
+    case message, analysis, headers, source
 }
 
 /// Something the search controls can drive: the source/header text views or the rendered message.

@@ -47,7 +47,7 @@ struct MessageDetailView: View {
     }
 }
 
-/// Switches between the rendered message, its headers and its source.
+/// Switches between the rendered message, the header analysis, its headers and its source.
 struct MessageContainer: View {
     let message: MailMessage
     let item: HistoryItem
@@ -57,6 +57,7 @@ struct MessageContainer: View {
         Group {
             switch mode {
             case .message: MessageView(message: message, item: item)
+            case .analysis: AnalysisView(message: message)
             case .headers: HeadersView(headers: message.headers)
             case .source: SourceView(item: item)
             }
@@ -68,12 +69,13 @@ struct MessageContainer: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Picker("View", selection: $mode) {
                     Text("Message").tag(MessageViewMode.message)
+                    Text("Analysis").tag(MessageViewMode.analysis)
                     Text("Headers").tag(MessageViewMode.headers)
                     Text("Source").tag(MessageViewMode.source)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .help("Switch between message, headers and source")
+                .help("Switch between message, analysis, headers and source")
                 OpenButton()
             }
         }

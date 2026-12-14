@@ -26,5 +26,6 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "maildump", dependencies: ["MailCore"]),
+        .testTarget(name: "MailCoreTests", dependencies: ["MailCore"]),
     ]
 )

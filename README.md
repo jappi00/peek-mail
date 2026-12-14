@@ -19,6 +19,7 @@ Built with SwiftUI. The only third-party dependency is [Sparkle](https://sparkle
 - **Clickable addresses.** Click a sender or recipient to see the full address, copy it, or start a new email.
 - **Attachments.** Open them with a click or save them anywhere.
 - **Debugging tools.**
+  - *Analysis* view that explains the headers: whether SPF, DKIM and DMARC confirm the sender, the route with the delay at each server, and warnings such as replies going to a different domain. Copy it as a plain-text report.
   - *Headers* view with every header in original order and decoded values for `=?utf-8?…?=` words.
   - *Source* view with the raw `.eml` source (or extracted data for binary `.msg` files).
   - Syntax highlighting for header names, SPF/DKIM/DMARC results, addresses, MIME boundaries, base64 data and HTML tags.
@@ -65,10 +66,12 @@ Sources/
 │   ├── CompoundFile.swift   OLE2 / Compound File Binary reader
 │   ├── MSGParser.swift      Outlook .msg properties, recipients, attachments
 │   ├── RTF.swift            Compressed RTF + HTML de-encapsulation
+│   ├── HeaderAnalysis.swift Delivery route, SPF/DKIM/DMARC results, sender warnings
 │   ├── MailSource.swift     Source text for the debug view
 │   └── SourceHighlighter.swift
 ├── PeekMail/            The SwiftUI app
 └── maildump/            CLI that prints what the parser extracts
+Tests/MailCoreTests/     Unit tests for the parsing library
 Resources/Info.plist     Bundle metadata and document types
 Scripts/                 Icon rendering, DMG packaging, notarization
 website/                 Landing page (Cloudflare Workers static assets)
@@ -79,6 +82,7 @@ To debug parsing without the app:
 
 ```bash
 swift run maildump path/to/mail.eml path/to/mail.msg
+swift test
 ```
 
 ## Releasing

@@ -21,6 +21,7 @@ for path in CommandLine.arguments.dropFirst() {
         for h in m.headers.prefix(5) {
             print("  \(h.name): \(h.decodedValue.prefix(80))")
         }
+        print("--- Analysis\n\(HeaderAnalysis(message: m).report)\n---")
         let source = MailParser.sourceText(data: try Data(contentsOf: URL(fileURLWithPath: path)))
         print("Source: \(source.count) chars, starts: \(source.prefix(120).replacingOccurrences(of: "\n", with: "⏎"))")
         let spans = SourceHighlighter.spans(for: source, isMSGDump: path.lowercased().hasSuffix(".msg"))
