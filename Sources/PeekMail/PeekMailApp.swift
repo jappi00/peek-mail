@@ -78,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     view is NonDropWebView || ((view as? NSTextView).map { !$0.isFieldEditor } ?? false)
                 }) {
                     window.makeFirstResponder(target)
+                } else {
+                    // Views without text (Analysis) have nothing to focus; just leave the search field.
+                    window.makeFirstResponder(nil)
                 }
             }
         }

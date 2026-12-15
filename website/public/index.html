@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Peek Mail: a tiny macOS viewer for .eml and .msg files</title>
-<meta name="description" content="Peek Mail is a free, open-source macOS app that opens .eml, Outlook .msg and winmail.dat files. Rendered mail, Quick Look previews, blocked remote images, search, print to PDF, and a header analysis with SPF, DKIM and DMARC results.">
+<meta name="description" content="Peek Mail is a free, open-source macOS app that opens .eml, Outlook .msg and winmail.dat files. Rendered mail, Quick Look previews, blocked remote images, search, print to PDF, a delivery check with SPF, DKIM and DMARC as a PDF report, and a command-line tool.">
 <meta name="author" content="Jan-Phillip Oesterling">
 <meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://peekmail.oesterl.ing/">
@@ -174,6 +174,16 @@
     font: 13.5px/1.7 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   .code .c { color: #6b6b78; }
+  .terminal { margin-top: 0; }
+  .terminal pre { font-size: 12.5px; line-height: 1.6; }
+  .terminal .p { color: #6b6b78; user-select: none; }
+  .terminal .ok { color: #3fbf6f; }
+  .terminal .warn { color: #e5a50a; font-weight: 700; }
+  .terminal .bad { color: #f0605a; font-weight: 700; }
+  .split.cli { grid-template-columns: 1.25fr 1fr; align-items: start; }
+  .split.cli ul.checks { margin: 8px 0 0; }
+  .split.cli > *, ul.checks li span { min-width: 0; }
+  .commands code { overflow-wrap: anywhere; }
   .copy {
     position: absolute; top: 12px; right: 12px; font: 600 12px -apple-system, sans-serif; color: var(--code-text);
     background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 7px; padding: 5px 10px; cursor: pointer;
@@ -196,6 +206,7 @@
     .grid, .steps { grid-template-columns: 1fr 1fr; }
     ul.checks { grid-template-columns: 1fr; }
     .split { grid-template-columns: 1fr; gap: 36px; }
+    .split.cli { grid-template-columns: 1fr; }
     footer .wrap { grid-template-columns: 1fr 1fr; }
   }
   @media (max-width: 560px) {
@@ -216,6 +227,8 @@
     <a href="#features">Features</a>
     <a href="#quick-look">Quick Look</a>
     <a href="#debugging">Analysis</a>
+    <a href="#report">Report</a>
+    <a href="#cli">Command line</a>
     <a href="#privacy">Privacy</a>
     <a href="#install">Download</a>
     <a class="gh" href="https://github.com/jappi00/peek-mail">GitHub</a>
@@ -262,7 +275,7 @@
     </div>
     <div class="card">
       <div class="ico" style="background:linear-gradient(135deg,#f5b400,#c77d00)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg></div>
-      <h3>winmail.dat unpacked <span class="new">NEW</span></h3>
+      <h3>winmail.dat unpacked</h3>
       <p>Got a <code>winmail.dat</code> from Outlook? Drop it in to see the message and its attachments. Mails that contain one are unpacked automatically.</p>
     </div>
     <div class="card">
@@ -276,24 +289,24 @@
       <p>Every mail you open is kept with sender, subject and date, and it's searchable. Opening the same file again jumps back to its entry.</p>
     </div>
     <div class="card">
-      <div class="ico" style="background:linear-gradient(135deg,#5fd0a8,#239a73)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
-      <h3>Clickable addresses</h3>
-      <p>Click any sender or recipient to reveal the real address, copy it, or start a new email.</p>
+      <div class="ico" style="background:linear-gradient(135deg,#5fd0a8,#239a73)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></div>
+      <h3>Delivery report <span class="new">NEW</span></h3>
+      <p>Export the analysis as a PDF to show a customer that their mail is set up correctly, or to report a problem to a provider.</p>
     </div>
     <div class="card">
       <div class="ico" style="background:linear-gradient(135deg,#ff7aa2,#d6336c)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-8.5 8.5a6 6 0 0 1-8.5-8.5l8.5-8.5a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.8-7.8"/></svg></div>
-      <h3>Attachments</h3>
-      <p>See every attachment with its icon and size. Open it with a click or save it anywhere.</p>
+      <h3>Attachments and addresses</h3>
+      <p>See every attachment with its icon and size, and open or save it. Click a sender or recipient to reveal the real address.</p>
     </div>
     <div class="card">
-      <div class="ico" style="background:linear-gradient(135deg,#6b7280,#374151)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg></div>
-      <h3>Header analysis <span class="new">NEW</span></h3>
-      <p>See whether the sender is verified, what looks suspicious and where a mail got delayed. All headers and the raw source are one click away.</p>
+      <div class="ico" style="background:linear-gradient(135deg,#6b7280,#374151)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div>
+      <h3>Delivery check <span class="new">NEW</span></h3>
+      <p>A checklist shows whether a mail is set up correctly: sender, SPF, DKIM, DMARC, reverse DNS, TLS, the Gmail and Yahoo rules, and the content.</p>
     </div>
     <div class="card">
-      <div class="ico" style="background:linear-gradient(135deg,#9aa3ff,#5b5bf0)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div>
-      <h3>Updates, if you want</h3>
-      <p>Peek Mail asks once whether to check for updates, and new versions install with a click.</p>
+      <div class="ico" style="background:linear-gradient(135deg,#9aa3ff,#5b5bf0)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></div>
+      <h3>Command line <span class="new">NEW</span></h3>
+      <p>The <code>peekmail</code> command checks, shows and converts mails in Terminal and scripts. Updates come with the app, if you want them.</p>
     </div>
   </div>
 </section>
@@ -329,12 +342,12 @@
 <section id="debugging" class="wrap">
   <div class="eyebrow">For debugging</div>
   <h2>See what really happened to a mail.</h2>
-  <p class="section-lede"><em>Analysis</em> explains the headers in plain words: who really sent a mail, what looks unusual, and which servers it passed through. Switch to <em>Headers</em> or <em>Source</em> for every detail.</p>
+  <p class="section-lede"><em>Analysis</em> checks a mail like a mail tester would and explains each result in plain words: who really sent it, whether it meets the rules of Gmail, Yahoo and Microsoft, and which servers it passed through. Switch to <em>Headers</em> or <em>Source</em> for every detail.</p>
   <ul class="checks">
-    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Sender check:</b> whether SPF, DKIM and DMARC confirm the From address</span></li>
-    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Warnings</b> for forged senders, misleading names and replies to another domain</span></li>
-    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Delivery route</b> with the delay at every server</span></li>
-    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Copy Report</b> puts the analysis on your clipboard as plain text</span></li>
+    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>A verdict</b> like “Set up correctly” or “2 problems found”, and pass, warning or problem for every check</span></li>
+    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Sender and server:</b> SPF, DKIM, DMARC, reverse DNS, TLS and spam filter scores</span></li>
+    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Content:</b> plain-text version, Gmail's 102 KB limit, links that show a different address than they open</span></li>
+    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Delivery route</b> with the delay at every server, and warnings for forged senders</span></li>
     <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Decoded values</b> for <code>=?utf-8?B?…?=</code> encoded headers</span></li>
     <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Syntax highlighting</b> and search in headers and source</span></li>
   </ul>
@@ -344,8 +357,8 @@
       <button type="button" role="tab" id="tab-headers" aria-selected="false" aria-controls="shot-headers">Headers</button>
       <button type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="shot-source">Source</button>
     </div>
-    <img class="shot" id="shot-analysis" role="tabpanel" aria-labelledby="tab-analysis" src="/screenshots/analysis-dark.png?v=1.3.0" width="1312" height="872" loading="lazy"
-         alt="Analysis view of a suspicious invoice: warnings that DMARC failed and that replies go to a different domain, the SPF, DKIM and DMARC results, and the delivery route with a highlighted delay of 14 minutes">
+    <img class="shot" id="shot-analysis" role="tabpanel" aria-labelledby="tab-analysis" src="/screenshots/analysis-dark.png?v=1.4.0" width="1312" height="872" loading="lazy"
+         alt="Analysis view of a suspicious invoice: “2 problems found, 4 of 9 checks passed, 3 warnings”, followed by a checklist grouped into Sender, Authentication, Sending server and the Gmail, Yahoo and Microsoft requirements. DMARC failed, replies and bounces go to other domains, the mail isn't signed with DKIM">
     <img class="shot" id="shot-headers" role="tabpanel" aria-labelledby="tab-headers" src="/screenshots/headers-dark.png?v=1.3.0" width="1312" height="872" loading="lazy" hidden
          alt="Headers view listing every header of the email, with SPF, DKIM and DMARC results highlighted in green and the encoded subject decoded below">
     <img class="shot" id="shot-source" role="tabpanel" aria-labelledby="tab-source" src="/screenshots/source-dark.png?v=1.3.0" width="1312" height="872" loading="lazy" hidden
@@ -353,10 +366,61 @@
   </div>
 </section>
 
+<section id="report" class="wrap">
+  <div class="split">
+    <div>
+      <div class="eyebrow">Delivery report</div>
+      <h2>Show that everything is set up correctly.</h2>
+      <p class="section-lede">Sending mail for a customer, or chasing a provider about a rejected mail? <em>Export PDF…</em> turns the analysis into a neutral report: the verdict, every check explained, the authentication results, the delivery route and the relevant headers.</p>
+      <ul class="checks">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Check Online</b> adds the sender's SPF, DMARC and DKIM records, its mail servers, reverse DNS and 8 blocklists</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Only when you click it:</b> just the sender's domains and the server's IP address are looked up. The mail stays on your Mac</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><b>Links are never opened,</b> so a check can't count as a click or unsubscribe anyone</span></li>
+      </ul>
+    </div>
+    <img class="panel-shot" src="/screenshots/report.png?v=1.4.0" width="595" height="740" loading="lazy"
+         alt="First page of an email delivery report as PDF: the subject “Q3 report — final numbers”, sender, recipients and date, a green box “Set up correctly, 9 of 9 checks passed, sender verified: example.com”, and passed checks for the sender, SPF, DKIM, DMARC, reverse DNS and TLS">
+  </div>
+</section>
+
+<section id="cli" class="wrap">
+  <div class="eyebrow">Command line</div>
+  <h2>Check mails from Terminal.</h2>
+  <p class="section-lede">Peek Mail includes the <code>peekmail</code> command. Choose <em>Peek Mail → Install Command Line Tool…</em> once, and it stays up to date with the app. <code>check</code> exits with 1 when it finds a problem, so it can guard a newsletter in CI.</p>
+  <div class="split cli">
+    <div class="code terminal">
+<pre><span class="p">$</span> peekmail check -q q3-report.eml invoice.eml
+<span class="ok">✓</span> q3-report.eml: Set up correctly (9 of 9 checks passed)
+<span class="bad">✗</span> invoice.eml: 2 problems found (4 of 9 checks passed, 3 warnings)
+
+<span class="p">$</span> peekmail check invoice.eml
+<b>invoice.eml</b> <span class="c">·</span> Your invoice #2031 is ready
+
+<span class="bad">✗</span> <b>2 problems found</b>
+  4 of 9 checks passed, 3 warnings.
+
+<b>Sender</b>
+  <span class="bad">✗</span> DMARC failed
+<span class="c">    Neither SPF nor DKIM confirms cloudway.example.</span>
+  <span class="warn">!</span> Replies go to a different domain
+<span class="c">    The mail is from cloudway.example, but replies are</span>
+<span class="c">    sent to cloudway-support.example.</span>
+<span class="c">  …</span></pre>
+    </div>
+    <ul class="checks commands">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><code>check --online --pdf report.pdf</code> runs the DNS checks and saves the PDF report</span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><code>check --json</code> for scripts, with every check and the delivery route</span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><code>show</code> prints sender, recipients and the text, also of Outlook <code>.msg</code> files</span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><code>attachments --save</code> unpacks attachments, also from <code>winmail.dat</code></span></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg><span><code>headers</code>, <code>pdf</code> and <code>open</code>, and <code>cat mail.eml | peekmail check -</code> reads from a pipe</span></li>
+    </ul>
+  </div>
+</section>
+
 <section id="privacy" class="wrap">
   <div class="eyebrow">Privacy &amp; safety</div>
   <h2>Your mail stays on your Mac.</h2>
-  <p class="section-lede">Exported emails often contain things that matter, and sometimes things that bite. Peek Mail is built to show them without leaking or running anything. The only connection it makes on its own is an optional daily update check, and it asks you first.</p>
+  <p class="section-lede">Exported emails often contain things that matter, and sometimes things that bite. Peek Mail is built to show them without leaking or running anything. The only connection it makes on its own is an optional daily update check, and it asks you first. The delivery check looks up DNS records only when you click <em>Check Online</em>.</p>
   <div class="grid">
     <div class="card">
       <h3>Remote images blocked</h3>
