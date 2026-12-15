@@ -2,62 +2,240 @@ import AppKit
 import MailCore
 import SwiftUI
 
-/// Explains the headers: whether the sender is verified, what looks unusual and how the mail travelled.
+/// The delivery checklist: verdict, checks by group, optional online checks, authentication results and the route.
 struct AnalysisView: View {
     let message: MailMessage
+    let item: HistoryItem
+    @State private var online = OnlineCheckStore.shared
 
     var body: some View {
         let analysis = HeaderAnalysis(message: message)
-        if message.headers.isEmpty {
-            ContentUnavailableView("Nothing to Analyze", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
-                                   description: Text("This message doesn't contain transport headers."))
-        } else {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.shield")
-                        .foregroundStyle(.secondary)
-                    Text("Header analysis")
-                        .font(.callout)
-                    Spacer()
-                    CopyReportButton(report: analysis.report)
+        let report = online.report(for: item.id)
+        let verdict = analysis.verdict(adding: report)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield")
+                    .foregroundStyle(.secondary)
+                Text("Delivery analysis")
+                    .font(.callout)
+                Spacer()
+                Button {
+                    let html = AnalysisReport.html(analysis: analysis, message: message, online: report, fileName: item.fileName)
+                    let subject = message.subject.isEmpty ? (item.fileName as NSString).deletingPathExtension : message.subject
+                    MailPrinter.exportPDF(html: html, suggestedName: "Delivery report – \(subject)")
+                } label: {
+                    Label("Export PDF…", systemImage: "arrow.down.doc")
                 }
-                .controlSize(.small)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                Divider()
+                .help("Save the analysis as a PDF report, for example for a customer or a mail provider")
+                CopyReportButton(report: analysis.report + (report.map { "\n\n" + DeliveryCheck.reportLines($0.checks).joined(separator: "\n") } ?? ""))
+            }
+            .controlSize(.small)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        summary(analysis)
-                        AuthenticationSection(analysis: analysis)
-                        DeliverySection(analysis: analysis)
+            ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    VerdictBanner(verdict: verdict, verifiedDomain: analysis.verifiedDomain)
+                    ForEach(DeliveryCheck.Group.allCases, id: \.self) { group in
+                        if group == .online {
+                            OnlineSection(analysis: analysis, message: message, item: item)
+                                .id("online")
+                        } else {
+                            let rows = analysis.checks.filter { $0.group == group }
+                            if !rows.isEmpty {
+                                CheckGroup(title: group.rawValue, checks: rows)
+                            }
+                        }
                     }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(24)
-                    .frame(maxWidth: .infinity)
+                    if !analysis.authResults.isEmpty {
+                        AuthenticationSection(analysis: analysis)
+                    }
+                    DeliverySection(analysis: analysis)
+                }
+                .textSelection(.enabled)
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: report?.date) {
+                // With `-PeekMailCheckOnline` (screenshots), show the results once they're in.
+                if report != nil, ProcessInfo.processInfo.arguments.contains("-PeekMailCheckOnline") {
+                    proxy.scrollTo("online", anchor: .top)
+                }
+            }
+            }
+        }
+    }
+}
+
+extension DeliveryCheck.Status {
+    var symbol: String {
+        switch self {
+        case .pass: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .fail: "xmark.octagon.fill"
+        case .info: "info.circle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .pass: .green
+        case .warning: .orange
+        case .fail: .red
+        case .info: .secondary
+        }
+    }
+}
+
+private struct VerdictBanner: View {
+    let verdict: DeliveryCheck.Verdict
+    let verifiedDomain: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: verdict.status == .pass ? "checkmark.seal.fill" : verdict.status.symbol)
+                .font(.title2)
+                .foregroundStyle(verdict.status.color)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verdict.title).font(.title3.weight(.semibold))
+                Text(verdict.summary + (verifiedDomain.map { ". Sender verified: \($0)" } ?? ""))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(verdict.status.color.opacity(verdict.status == .info ? 0.08 : 0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct CheckGroup: View {
+    let title: String
+    let checks: [DeliveryCheck]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: title)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(checks) { CheckRow(check: $0) }
+            }
+        }
+    }
+}
+
+private struct CheckRow: View {
+    let check: DeliveryCheck
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: check.status.symbol)
+                .foregroundStyle(check.status.color)
+                .frame(width: 18)
+                .help(check.status.label)
+                .accessibilityLabel(check.status.label)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(check.title).font(.callout.weight(.semibold))
+                Text(check.detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Opt-in DNS checks. Nothing goes out until the user clicks, and the text says exactly what does.
+private struct OnlineSection: View {
+    let analysis: HeaderAnalysis
+    let message: MailMessage
+    let item: HistoryItem
+    @State private var store = OnlineCheckStore.shared
+    @State private var showsRecords = false
+
+    var body: some View {
+        let input = OnlineChecks.Input(analysis: analysis, message: message)
+        if input.canRun {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: DeliveryCheck.Group.online.rawValue,
+                             detail: store.report(for: item.id).map { "Checked \($0.date.formatted(date: .omitted, time: .shortened))" })
+                switch store.states[item.id] {
+                case nil:
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Look up the sender's SPF, DMARC and DKIM records, its mail servers and reverse DNS, and check the sending server against \(OnlineChecks.blocklists.count) blocklists.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(privacyNote(input))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            store.run(for: item.id, input: input)
+                        } label: {
+                            Label("Check Online", systemImage: "globe")
+                        }
+                    }
+                    .padding(14)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                case .running:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Looking up DNS records and blocklists…").font(.callout).foregroundStyle(.secondary)
+                    }
+                case .done(let report):
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(report.checks) { CheckRow(check: $0) }
+                    }
+                    HStack(spacing: 12) {
+                        if !report.records.isEmpty {
+                            Button(showsRecords ? "Hide DNS Records" : "Show DNS Records") { showsRecords.toggle() }
+                        }
+                        Button("Check Again") { store.run(for: item.id, input: input) }
+                    }
+                    .buttonStyle(.link)
+                    .font(.callout)
+                    if showsRecords {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(report.records.enumerated()), id: \.offset) { _, record in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(record.title).font(.caption.weight(.semibold))
+                                    Text(record.value)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .task(id: item.id) {
+                // Launch argument `-PeekMailCheckOnline YES` runs the checks right away (for screenshots).
+                // Read from the launch arguments only, so a stored default can't turn on lookups unasked.
+                if ProcessInfo.processInfo.arguments.contains("-PeekMailCheckOnline"), store.states[item.id] == nil {
+                    store.run(for: item.id, input: input)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func summary(_ analysis: HeaderAnalysis) -> some View {
-        if analysis.verifiedDomain != nil || !analysis.findings.isEmpty {
-            VStack(spacing: 8) {
-                if let domain = analysis.verifiedDomain {
-                    FindingRow(symbol: "checkmark.seal.fill", color: .green, title: "Sent by \(domain)",
-                               detail: "The authentication results confirm the domain in the From address. "
-                                   + "They don't say whether the sender is trustworthy.")
-                }
-                ForEach(Array(analysis.findings.enumerated()), id: \.offset) { _, finding in
-                    FindingRow(symbol: finding.severity == .warning ? "exclamationmark.triangle.fill" : "info.circle.fill",
-                               color: finding.severity == .warning ? .red : .orange,
-                               title: finding.title, detail: finding.detail)
-                }
-            }
-        }
+    private func privacyNote(_ input: OnlineChecks.Input) -> String {
+        let domains = [input.fromDomain, input.envelopeDomain].compactMap { $0 }
+            .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        var looked: [String] = []
+        if !domains.isEmpty { looked.append("the sender's domain\(domains.count == 1 ? "" : "s") (\(domains.joined(separator: ", ")))") }
+        if let ip = input.serverIP { looked.append("the sending server's address (\(ip))") }
+        return "Only \(looked.joined(separator: " and ")) go out, as DNS queries through your Mac's resolver. "
+            + "The mail itself stays on your Mac, and its links are never opened: that could count as a click or even unsubscribe the recipient."
     }
+
 }
 
 private struct CopyReportButton: View {
@@ -74,33 +252,6 @@ private struct CopyReportButton: View {
         }
         .help("Copy the analysis as plain text")
         .onChange(of: report) { copied = false }
-    }
-}
-
-private struct FindingRow: View {
-    let symbol: String
-    let color: Color
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.semibold))
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -126,7 +277,7 @@ private struct AuthenticationSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Authentication", detail: analysis.authServer.map { "Checked by \($0)" })
+            SectionTitle(title: "Authentication results", detail: analysis.authServer.map { "Checked by \($0)" })
             if analysis.authResults.isEmpty {
                 Text("The headers contain no SPF, DKIM or DMARC results.")
                     .font(.callout)
@@ -189,7 +340,7 @@ private struct DeliverySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Delivery", detail: analysis.totalTime.map { "\(HeaderAnalysis.duration($0)) in total" })
+            SectionTitle(title: "Delivery route", detail: analysis.totalTime.map { "\(HeaderAnalysis.duration($0)) in total" })
             if analysis.hops.isEmpty {
                 Text("The headers don't list any servers. This is normal for sent mail and drafts.")
                     .font(.callout)

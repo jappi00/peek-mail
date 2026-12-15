@@ -118,6 +118,9 @@ jobs:
       - name: Verify signature, notarization and architectures
         run: |
           lipo -info "build/Peek Mail.app/Contents/MacOS/PeekMail"
+          lipo -info "build/Peek Mail.app/Contents/Helpers/peekmail"
+          codesign --display --verbose=2 "build/Peek Mail.app/Contents/Helpers/peekmail" 2>&1 | grep -q "flags=0x10000(runtime)"
+          "build/Peek Mail.app/Contents/Helpers/peekmail" --version
           codesign --verify --deep --strict --verbose=2 "build/Peek Mail.app"
           spctl --assess --type execute --verbose=2 "build/Peek Mail.app"
           spctl --assess --type open --context context:primary-signature --verbose=2 build/PeekMail.dmg

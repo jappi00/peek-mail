@@ -10,10 +10,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "MailCore"),
+        // PDF and print rendering with WebKit, shared by the app and the command-line tool.
+        .target(name: "MailRender", dependencies: ["MailCore"]),
         .executableTarget(
             name: "PeekMail",
-            dependencies: ["MailCore", .product(name: "Sparkle", package: "Sparkle")]
+            dependencies: ["MailCore", "MailRender", .product(name: "Sparkle", package: "Sparkle")]
         ),
+        // The `peekmail` command-line tool; build.sh puts it in Contents/Helpers.
+        .executableTarget(name: "PeekMailCLI", dependencies: ["MailCore", "MailRender"]),
         // Quick Look extension. Built as an executable whose entry point is NSExtensionMain;
         // build.sh wraps it into PeekMailQuickLook.appex inside the app.
         .executableTarget(
@@ -27,5 +31,6 @@ let package = Package(
         ),
         .executableTarget(name: "maildump", dependencies: ["MailCore"]),
         .testTarget(name: "MailCoreTests", dependencies: ["MailCore"]),
+        .testTarget(name: "PeekMailCLITests", dependencies: ["PeekMailCLI"]),
     ]
 )

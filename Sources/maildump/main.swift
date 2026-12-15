@@ -2,7 +2,20 @@ import Foundation
 import MailCore
 
 // Debug helper: prints what the parser extracts from mail files.
-for path in CommandLine.arguments.dropFirst() {
+//   maildump files…
+//   maildump --dns name type…   (a lookup through the system resolver, for debugging the online checks)
+// The user-facing tool is `peekmail` (Sources/PeekMailCLI).
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "--dns" {
+    let types: [String: DNSRecordType] = ["txt": .txt, "a": .a, "aaaa": .aaaa, "mx": .mx, "ptr": .ptr]
+    for pair in stride(from: 1, to: arguments.count - 1, by: 2) {
+        let start = Date()
+        let answer = await SystemDNSResolver().lookup(arguments[pair], types[arguments[pair + 1]] ?? .txt)
+        print("\(arguments[pair]) \(arguments[pair + 1]): \(answer) (\(Int(Date().timeIntervalSince(start) * 1000)) ms)")
+    }
+    exit(0)
+}
+for path in arguments {
     print("== \(path)")
     do {
         let m = try MailParser.parse(data: Data(contentsOf: URL(fileURLWithPath: path)))

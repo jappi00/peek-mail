@@ -27,11 +27,13 @@ else
 fi
 swift build -c release --product PeekMail ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
 swift build -c release --product PeekMailQuickLook ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+swift build -c release --product PeekMailCLI ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
 BIN_DIR="$(swift build -c release ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)"
 BINARY="$BIN_DIR/PeekMail"
 QUICKLOOK_BINARY="$BIN_DIR/PeekMailQuickLook"
+CLI_BINARY="$BIN_DIR/PeekMailCLI"
 if [ "${UNIVERSAL:-0}" = "1" ]; then
-    for binary in "$BINARY" "$QUICKLOOK_BINARY"; do
+    for binary in "$BINARY" "$QUICKLOOK_BINARY" "$CLI_BINARY"; do
         ARCHS=" $(lipo -archs "$binary") "
         if [[ "$ARCHS" != *" arm64 "* || "$ARCHS" != *" x86_64 "* ]]; then
             echo "error: $binary is not universal (architectures:$ARCHS)" >&2
@@ -77,6 +79,11 @@ for key in CFBundleShortVersionString CFBundleVersion; do
     /usr/libexec/PlistBuddy -c "Set :$key $value" "$APPEX/Contents/Info.plist"
 done
 
+# The `peekmail` command-line tool. Peek Mail → Install Command Line Tool… links it into /usr/local/bin,
+# so it updates together with the app.
+mkdir -p "$APP/Contents/Helpers"
+cp "$CLI_BINARY" "$APP/Contents/Helpers/peekmail"
+
 # Sign inside-out, as documented by Sparkle (never with --deep).
 if [ "$IDENTITY" = "-" ]; then
     SIGN=(codesign --force --sign -)
@@ -89,6 +96,7 @@ SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 "${SIGN[@]}" "$SPARKLE"
 # App extensions must be sandboxed.
 "${SIGN[@]}" --entitlements Resources/QuickLook.entitlements "$APPEX"
+"${SIGN[@]}" --identifier ing.oesterl.peekmail.cli "$APP/Contents/Helpers/peekmail"
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 

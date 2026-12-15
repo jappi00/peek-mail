@@ -18,6 +18,8 @@ struct PeekMailApp: App {
                 Button("About Peek Mail") { AppInfo.showAboutPanel() }
                 Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
+                Divider()
+                Button("Install Command Line Tool…") { CommandLineTool.install() }
             }
             CommandGroup(replacing: .help) {
                 Link("Peek Mail Website", destination: AppInfo.website)

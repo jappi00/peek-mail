@@ -57,7 +57,7 @@ struct MessageContainer: View {
         Group {
             switch mode {
             case .message: MessageView(message: message, item: item)
-            case .analysis: AnalysisView(message: message)
+            case .analysis: AnalysisView(message: message, item: item)
             case .headers: HeadersView(headers: message.headers)
             case .source: SourceView(item: item)
             }

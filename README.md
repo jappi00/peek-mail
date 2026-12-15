@@ -19,7 +19,9 @@ Built with SwiftUI. The only third-party dependency is [Sparkle](https://sparkle
 - **Clickable addresses.** Click a sender or recipient to see the full address, copy it, or start a new email.
 - **Attachments.** Open them with a click or save them anywhere.
 - **Debugging tools.**
-  - *Analysis* view that explains the headers: whether SPF, DKIM and DMARC confirm the sender, the route with the delay at each server, and warnings such as replies going to a different domain. Copy it as a plain-text report.
+  - *Analysis* view with a delivery checklist: whether SPF, DKIM and DMARC confirm the sender, reverse DNS and TLS of the sending server, spam filter scores, the Gmail, Yahoo and Microsoft sender requirements (one-click unsubscribe, message format), and the content (plain-text version, Gmail's 102 KB limit, images without alt text, links that show a different address than they open, shortened links, risky attachments). Plus the route with the delay at each server.
+  - Optional **Check Online**: looks up the sender's SPF, DMARC and DKIM records, MX, forward-confirmed reverse DNS and 8 IP blocklists plus the Spamhaus domain list.
+  - **Export PDF…** writes a neutral delivery report, for showing a customer that their mail is set up correctly or for reporting a problem to a mail provider. Or copy it as plain text.
   - *Headers* view with every header in original order and decoded values for `=?utf-8?…?=` words.
   - *Source* view with the raw `.eml` source (or extracted data for binary `.msg` and `winmail.dat` files).
   - Syntax highlighting for header names, SPF/DKIM/DMARC results, addresses, MIME boundaries, base64 data and HTML tags.
@@ -50,12 +52,31 @@ Local builds are signed ad hoc and run without Gatekeeper warnings on the Mac th
 
 Peek Mail registers itself for `.eml`, `.emlx` and `.msg`, but Apple Mail usually stays the default for `.eml`. To change that, right-click an `.eml` file → **Get Info** → **Open with:** *Peek Mail* → **Change All…**
 
+## Command-line tool
+
+Peek Mail includes a `peekmail` command. Choose **Peek Mail → Install Command Line Tool…** to link it into `/usr/local/bin`; it updates together with the app.
+
+```bash
+peekmail check mail.eml                          # delivery checklist, like the Analysis view
+peekmail check --online --pdf report.pdf mail.eml   # with DNS checks, saved as a PDF report
+peekmail check --json -q *.eml                   # JSON for scripts
+peekmail show mail.msg                           # sender, recipients and the text
+peekmail headers mail.eml
+peekmail attachments --save ~/Desktop winmail.dat
+peekmail pdf mail.eml                            # the mail itself as a PDF
+peekmail open mail.eml                           # open in Peek Mail
+cat mail.eml | peekmail check -                  # read from standard input
+```
+
+`check` exits with 1 when it finds a problem (with `--strict` also on warnings) and 2 on errors, so it can run in CI. Run `peekmail help` for all options.
+
 ## Privacy
 
 - Everything happens locally, and Peek Mail collects no data.
 - The only connection Peek Mail makes on its own is the optional update check (via [Sparkle](https://sparkle-project.org)). On first launch Peek Mail asks whether to check automatically, and you can change that anytime in **Settings**. A check downloads a small update list from `peekmail.oesterl.ing` (served by Cloudflare and GitHub), which see your IP address and Peek Mail version. Nothing else is sent, and never anything about your emails.
 - To keep the history working after you move or delete the original files, Peek Mail stores a copy of every opened mail in `~/Library/Application Support/PeekMail`. **File → Clear History…** or the *Clear All* button deletes them.
 - Remote content in HTML mails is blocked until you allow it for that message.
+- **Check Online** in the Analysis view (and `peekmail check --online`) only runs when you ask for it. It sends DNS queries through your Mac's resolver for the sender's domains, its DKIM selectors and the sending server's IP address (including to the blocklist operators). The mail's content never leaves your Mac, and links in mails are never opened, since that could count as a click or unsubscribe the recipient.
 
 ## Project structure
 
@@ -66,7 +87,14 @@ Sources/
 │   ├── CompoundFile.swift   OLE2 / Compound File Binary reader
 │   ├── MSGParser.swift      Outlook .msg properties, recipients, attachments
 │   ├── RTF.swift            Compressed RTF + HTML de-encapsulation
-│   ├── HeaderAnalysis.swift Delivery route, SPF/DKIM/DMARC results, sender warnings
+│   ├── HeaderAnalysis.swift Delivery route, SPF/DKIM/DMARC results, spam scores
+│   ├── DeliveryCheck.swift  The checklist and its verdict
+│   ├── ContentAnalysis.swift Body, link and attachment checks
+│   ├── OnlineChecks.swift   DNS checks: records, reverse DNS, blocklists
+│   ├── SystemDNSResolver.swift DNS lookups through the system resolver (dnssd)
+│   ├── AnalysisReport.swift HTML for the PDF report
+├── MailRender/          WebKit printing and PDF export, shared by the app and the CLI
+├── PeekMailCLI/         The `peekmail` command (Contents/Helpers/peekmail in the app)
 │   ├── MailSource.swift     Source text for the debug view
 │   └── SourceHighlighter.swift
 ├── PeekMail/            The SwiftUI app
@@ -82,6 +110,8 @@ To debug parsing without the app:
 
 ```bash
 swift run maildump path/to/mail.eml path/to/mail.msg
+swift run maildump --dns _dmarc.example.com txt   # a single lookup
+swift run PeekMailCLI check path/to/mail.eml      # the peekmail command, from source
 swift test
 ```
 

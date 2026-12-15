@@ -8,6 +8,8 @@ public struct HeaderAnalysis: Sendable {
         public var from: String?
         /// IP address the receiving server saw.
         public var ip: String?
+        /// Reverse DNS of `ip` as the receiving server noted it.
+        public var reverseDNS: ReverseDNS?
         /// Server that accepted the mail and wrote the header.
         public var by: String?
         public var transport: String?
@@ -16,6 +18,19 @@ public struct HeaderAnalysis: Sendable {
         public var date: Date?
         /// Time since the previous hop with a date; negative when the servers' clocks disagree.
         public var delay: TimeInterval?
+    }
+
+    public enum ReverseDNS: Sendable, Equatable {
+        case name(String)
+        /// The receiving server found no name ("unknown").
+        case missing
+    }
+
+    /// A spam filter's verdict that the recipient's server recorded.
+    public struct SpamScore: Sendable {
+        public var filter: String
+        public var value: String
+        public var status: DeliveryCheck.Status
     }
 
     public enum Method: String, CaseIterable, Sendable {
@@ -49,13 +64,6 @@ public struct HeaderAnalysis: Sendable {
         public var verdict: Verdict { Verdict(result: result) }
     }
 
-    public struct Finding: Sendable {
-        public enum Severity: Sendable { case warning, notice }
-        public var severity: Severity
-        public var title: String
-        public var detail: String
-    }
-
     /// Oldest first, i.e. from the sender to the recipient.
     public private(set) var hops: [Hop] = []
     public private(set) var authResults: [AuthResult] = []
@@ -63,8 +71,19 @@ public struct HeaderAnalysis: Sendable {
     public private(set) var authServer: String?
     /// Domain of the From address if DMARC, or a matching SPF or DKIM result, confirms it.
     public private(set) var verifiedDomain: String?
-    /// Most important first.
-    public private(set) var findings: [Finding] = []
+    /// The hop where the mail went from the sender's side to the recipient's mail provider.
+    public private(set) var inboundHop: Hop?
+    public private(set) var spamScores: [SpamScore] = []
+    /// What the checklist found, grouped and ordered for display.
+    public private(set) var checks: [DeliveryCheck] = []
+
+    /// Pass/warning/fail summary of `checks`.
+    public var verdict: DeliveryCheck.Verdict { verdict(adding: nil) }
+
+    /// The verdict including the online checks, if they ran.
+    public func verdict(adding online: OnlineReport?) -> DeliveryCheck.Verdict {
+        DeliveryCheck.Verdict(checks: checks + (online?.checks ?? []), hasDeliveryData: !authResults.isEmpty)
+    }
 
     /// Time between the first and the last server.
     public var totalTime: TimeInterval? {
@@ -75,10 +94,14 @@ public struct HeaderAnalysis: Sendable {
 
     public init(message: MailMessage) {
         let headers = message.headers
-        guard !headers.isEmpty else { return }
-        hops = Self.hops(from: headers)
-        (authResults, authServer) = Self.authentication(from: headers)
-        evaluate(headers: headers, message: message)
+        if !headers.isEmpty {
+            hops = Self.hops(from: headers)
+            (authResults, authServer) = Self.authentication(from: headers)
+            inboundHop = Self.inboundHop(hops, authServer: authServer)
+            spamScores = Self.spamScores(from: headers)
+        }
+        verifiedDomain = Self.verifiedDomain(authResults, sender: Self.senders(headers: headers, message: message))
+        checks = DeliveryCheck.evaluate(self, headers: headers, message: message)
     }
 
     // MARK: - Received
@@ -123,6 +146,7 @@ public struct HeaderAnalysis: Sendable {
         // The comment is what the receiving server saw; the name before it is only what the sender claimed.
         if let from = clauses["from"] {
             hop.ip = (from.comments + from.words).lazy.compactMap(ipAddress).first
+            hop.reverseDNS = reverseDNS(in: from.comments, ip: hop.ip)
         }
         let scheme = clauses["with"]?.words.first?.uppercased() ?? ""
         hop.isEncrypted = (scheme.contains("TP") && (scheme.hasSuffix("S") || scheme.hasSuffix("SA")))
@@ -140,6 +164,49 @@ public struct HeaderAnalysis: Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
         return formatter.date(from: String(plain[range]))
+    }
+
+    /// `(mail.example.com [192.0.2.1])` or `(unknown [192.0.2.1])`, as Postfix, Sendmail and Gmail write it.
+    private static func reverseDNS(in comments: [String], ip: String?) -> ReverseDNS? {
+        guard let ip else { return nil }
+        for comment in comments where comment.contains(ip) {
+            let before = comment.components(separatedBy: ip)[0]
+            for word in before.split(whereSeparator: { $0.isWhitespace || "[]()".contains($0) }) {
+                let name = word.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                if name.lowercased() == "unknown" { return .missing }
+                if name.contains("."), !name.contains("="), ipAddress(in: name) == nil { return .name(name.lowercased()) }
+            }
+        }
+        return nil
+    }
+
+    /// Private, loopback and link-local addresses belong to internal hops.
+    static func isPublic(_ ip: String) -> Bool {
+        let octets = ip.split(separator: ".").compactMap { Int($0) }
+        if octets.count == 4 {
+            switch (octets[0], octets[1]) {
+            case (10, _), (127, _), (0, _), (169, 254), (192, 168): return false
+            case (172, 16...31), (100, 64...127): return false
+            default: return true
+            }
+        }
+        let v6 = ip.lowercased()
+        return !(v6 == "::1" || v6.hasPrefix("fc") || v6.hasPrefix("fd") || v6.hasPrefix("fe8") || v6.hasPrefix("fe9")
+            || v6.hasPrefix("fea") || v6.hasPrefix("feb"))
+    }
+
+    /// The hop that the server which checked authentication received, or else the last handover between two
+    /// organizations over a public address.
+    private static func inboundHop(_ hops: [Hop], authServer: String?) -> Hop? {
+        let isPublicHop = { (hop: Hop) in hop.ip.map(isPublic) == true }
+        if let authServer, let hop = hops.last(where: { isPublicHop($0) && $0.by.map { isSameOrganization($0, authServer) } == true }) {
+            return hop
+        }
+        return hops.last { hop in
+            guard isPublicHop(hop) else { return false }
+            guard let from = hop.from, let by = hop.by, from.contains("."), by.contains(".") else { return true }
+            return !isSameOrganization(from, by)
+        }
     }
 
     private static func ipAddress(in text: String) -> String? {
@@ -222,84 +289,64 @@ public struct HeaderAnalysis: Sendable {
                           comment: parts.first { $0.hasPrefix("(") }.map(unwrapComment))
     }
 
-    // MARK: - Findings
+    // MARK: - Spam filters
 
-    private mutating func evaluate(headers: [MailHeader], message: MailMessage) {
-        let fromHeaders = Self.values(of: "from", in: headers)
-        let senders = fromHeaders.isEmpty ? [message.from].compactMap { $0 } : fromHeaders.flatMap { EMLParser.parseAddresses($0) }
-        let sender = senders.first
-        let fromDomain = sender?.email.flatMap(Self.domain)
+    private static let spamAssassinRegex = try! NSRegularExpression(pattern: #"^(yes|no)\b.*?\bscore=(-?[\d.]+)\s+required=(-?[\d.]+)"#, options: .caseInsensitive)
+    private static let rspamdRegex = try! NSRegularExpression(pattern: #"\[\s*(-?[\d.]+)\s*/\s*(-?[\d.]+)\s*\]"#)
+    private static let sclRegex = try! NSRegularExpression(pattern: #"\bSCL:(-?\d+)"#)
 
-        let dmarc = authResults.first { $0.method == .dmarc }
-        if let fromDomain, senders.count == 1 {
-            let confirms = { (result: AuthResult) in
-                result.verdict == .pass && result.domain.map { Self.isSameOrganization($0, fromDomain) } ?? (result.method == .dmarc)
-            }
-            let isConfirmed = dmarc.map(confirms) == true
-                || (dmarc?.result != "fail" && authResults.contains { ($0.method == .spf || $0.method == .dkim) && confirms($0) })
-            if isConfirmed { verifiedDomain = fromDomain }
+    /// Verdicts of SpamAssassin, Rspamd and Microsoft's filter. Only the topmost header of each counts, since lower
+    /// ones may come from the sender.
+    private static func spamScores(from headers: [MailHeader]) -> [SpamScore] {
+        func groups(_ regex: NSRegularExpression, _ text: String) -> [String]? {
+            let ns = text as NSString
+            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            return (1..<match.numberOfRanges).map { ns.substring(with: match.range(at: $0)) }
         }
+        var scores: [SpamScore] = []
+        if let status = values(of: "x-spam-status", in: headers).first, let g = groups(spamAssassinRegex, status),
+           let score = Double(g[1]), let required = Double(g[2]) {
+            let isSpam = g[0].lowercased() == "yes" || score >= required
+            scores.append(SpamScore(filter: "SpamAssassin", value: "\(g[1]) (spam from \(g[2]))",
+                                    status: isSpam ? .fail : score >= required / 2 ? .warning : .pass))
+        }
+        if let result = values(of: "x-spamd-result", in: headers).first, let g = groups(rspamdRegex, result),
+           let score = Double(g[0]), let limit = Double(g[1]) {
+            scores.append(SpamScore(filter: "Rspamd", value: "\(g[0]) (limit \(g[1]))",
+                                    status: score >= limit ? .fail : score >= limit / 2 ? .warning : .pass))
+        }
+        let microsoft = values(of: "x-ms-exchange-organization-scl", in: headers).first?.trimmed
+            ?? values(of: "x-forefront-antispam-report", in: headers).first.flatMap { groups(sclRegex, $0)?.first }
+        if let text = microsoft, let scl = Int(text) {
+            let meaning = scl < 0 ? "trusted sender" : scl <= 1 ? "not spam" : scl <= 4 ? "suspicious" : "spam"
+            scores.append(SpamScore(filter: "Microsoft", value: "SCL \(scl), \(meaning)",
+                                    status: scl <= 1 ? .pass : scl <= 4 ? .warning : .fail))
+        }
+        return scores
+    }
 
-        var warnings: [Finding] = []
-        var notices: [Finding] = []
-        func warn(_ title: String, _ detail: String) { warnings.append(Finding(severity: .warning, title: title, detail: detail)) }
-        func note(_ title: String, _ detail: String) { notices.append(Finding(severity: .notice, title: title, detail: detail)) }
+    // MARK: - Sender
 
-        if senders.count > 1 {
-            warn("More than one sender", "The From header names \(senders.count) addresses. Mail apps may show only one of them: "
-                + senders.map(\.formatted).joined(separator: ", "))
-        }
-        if let sender, let fromDomain, let shown = sender.name.flatMap(Self.domainOfAddress),
-           !Self.isSameOrganization(shown, fromDomain) {
-            warn("The sender's name shows a different address",
-                 "The name reads “\(sender.name ?? "")”, but the mail was sent as \(sender.email ?? "").")
-        }
-        if let fromDomain, fromDomain.split(separator: ".").contains(where: { $0.hasPrefix("xn--") }) {
-            note("The sender's domain contains special characters",
-                 "\(fromDomain) is an encoded international domain name. Such names can look like a different, familiar domain.")
-        }
+    static func senders(headers: [MailHeader], message: MailMessage) -> [MailAddress] {
+        let fromHeaders = values(of: "from", in: headers)
+        return fromHeaders.isEmpty ? [message.from].compactMap { $0 } : fromHeaders.flatMap { EMLParser.parseAddresses($0) }
+    }
 
-        if let dmarc, dmarc.result == "fail" {
-            warn("DMARC failed", "Neither SPF nor DKIM confirms \(fromDomain ?? "the domain in the From address"). "
-                + "The sender may be forged; mailing lists and forwarding can also cause this.")
-        } else if verifiedDomain == nil, let fromDomain, !authResults.isEmpty, !Self.isInternalExchangeMail(headers) {
-            warn("The sender isn't verified", "No SPF, DKIM or DMARC result confirms that this mail comes from \(fromDomain).")
+    /// The From domain, if DMARC passes for it or an SPF or DKIM pass belongs to the same organization.
+    private static func verifiedDomain(_ results: [AuthResult], sender: [MailAddress]) -> String? {
+        guard sender.count == 1, let fromDomain = sender[0].email.flatMap(domain) else { return nil }
+        let confirms = { (result: AuthResult) in
+            result.verdict == .pass && result.domain.map { isSameOrganization($0, fromDomain) } ?? (result.method == .dmarc)
         }
-
-        let dkim = authResults.filter { $0.method == .dkim }
-        if let failed = dkim.first(where: { $0.verdict == .fail }), !dkim.contains(where: { $0.verdict == .pass }) {
-            note("The DKIM signature isn't valid", "The signature\(failed.domain.map { " of \($0)" } ?? "") couldn't be verified. "
-                + "The mail may have been changed on the way, for example by a mailing list.")
-        }
-        if let spf = authResults.first(where: { $0.method == .spf && $0.verdict == .fail }) {
-            note("SPF failed", "The delivering server isn't authorized to send for \(spf.domain ?? "the envelope sender's domain"). "
-                + "This is common for forwarded mail.")
-        }
-
-        if let fromDomain {
-            let replyDomains = Self.values(of: "reply-to", in: headers)
-                .flatMap { EMLParser.parseAddresses($0) }.compactMap { $0.email.flatMap(Self.domain) }
-            if let other = replyDomains.first(where: { !Self.isSameOrganization($0, fromDomain) }) {
-                note("Replies go to a different domain", "The mail is from \(fromDomain), but replies are sent to \(other).")
-            }
-            // Newsletter services use their own bounce address, so this only matters when nothing confirms the sender.
-            if verifiedDomain == nil, let bounce = Self.values(of: "return-path", in: headers).first.flatMap(Self.domain),
-               !Self.isSameOrganization(bounce, fromDomain) {
-                note("Bounces go to a different domain", "The mail is from \(fromDomain), but its Return-Path is at \(bounce).")
-            }
-        }
-
-        if let written = EMLParser.parseDate(Self.values(of: "date", in: headers).first), let received = hops.compactMap(\.date).first,
-           abs(received.timeIntervalSince(written)) > 86_400 {
-            note("The date doesn't match the delivery", "The Date header is more than a day \(written < received ? "before" : "after") "
-                + "the time the first server received the mail.")
-        }
-        findings = warnings + notices
+        let dmarc = results.first { $0.method == .dmarc }
+        let isConfirmed = dmarc.map(confirms) == true
+            || (dmarc?.result != "fail" && results.contains { ($0.method == .spf || $0.method == .dkim) && confirms($0) })
+        return isConfirmed ? fromDomain : nil
     }
 
     /// Mail within one Exchange organization isn't checked. Exchange removes this header from outside mail, so it only
     /// counts if Exchange also delivered the message.
-    private static func isInternalExchangeMail(_ headers: [MailHeader]) -> Bool {
+    static func isInternalExchangeMail(_ headers: [MailHeader]) -> Bool {
         values(of: "x-ms-exchange-organization-authas", in: headers).first?.lowercased() == "internal"
             && values(of: "received", in: headers).first?.contains("Microsoft SMTP Server") == true
     }
@@ -307,18 +354,18 @@ public struct HeaderAnalysis: Sendable {
     // MARK: - Helpers
 
     /// `name` must be lowercase.
-    private static func values(of name: String, in headers: [MailHeader]) -> [String] {
+    static func values(of name: String, in headers: [MailHeader]) -> [String] {
         headers.filter { $0.name.lowercased() == name }.map(\.value)
     }
 
     /// Domain of an address, or of a plain domain name. "none" is Microsoft's placeholder.
-    private static func domain(_ address: String) -> String? {
+    static func domain(_ address: String) -> String? {
         let host = address.split(separator: "@", omittingEmptySubsequences: false).last.map(String.init) ?? address
         let clean = host.trimmingCharacters(in: CharacterSet(charactersIn: "<>\"'. ")).lowercased()
         return clean.contains(".") ? clean : nil
     }
 
-    private static func domainOfAddress(in text: String) -> String? {
+    static func domainOfAddress(in text: String) -> String? {
         text.range(of: #"[^\s@<>"'()]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+"#, options: .regularExpression).flatMap { domain(String(text[$0])) }
     }
 
@@ -327,17 +374,19 @@ public struct HeaderAnalysis: Sendable {
     /// Whether both domains belong to the same registrable domain (`mail.example.com` and `example.com`). Covers
     /// registries like .co.uk with a short list instead of shipping the Public Suffix List.
     static func isSameOrganization(_ a: String, _ b: String) -> Bool {
-        func registrable(_ domain: String) -> [Substring] {
-            let labels = domain.lowercased().split(separator: ".")
-            guard labels.count > 2, labels[labels.count - 1].count == 2,
-                  secondLevelLabels.contains(String(labels[labels.count - 2])) else { return labels.suffix(2) }
-            return labels.suffix(3)
-        }
-        return registrable(a) == registrable(b)
+        organizationalDomain(a) == organizationalDomain(b)
+    }
+
+    /// `mail.example.co.uk` → `example.co.uk`.
+    public static func organizationalDomain(_ domain: String) -> String {
+        let labels = domain.lowercased().split(separator: ".")
+        let count = labels.count > 2 && labels[labels.count - 1].count == 2
+            && secondLevelLabels.contains(String(labels[labels.count - 2])) ? 3 : 2
+        return labels.suffix(count).joined(separator: ".")
     }
 
     /// Splits outside of quotes and (nested) comments.
-    private static func split(_ text: String, at separator: Character) -> [String] {
+    static func split(_ text: String, at separator: Character) -> [String] {
         var parts = [""]
         scan(text) { character, isPlain in
             if isPlain && character == separator { parts.append("") } else { parts[parts.count - 1].append(character) }
@@ -346,7 +395,7 @@ public struct HeaderAnalysis: Sendable {
     }
 
     /// Words and whole comments, the latter including their parentheses.
-    private static func tokens(_ text: String) -> [String] {
+    static func tokens(_ text: String) -> [String] {
         var tokens: [String] = []
         var current = ""
         func flush() {
@@ -403,12 +452,8 @@ extension HeaderAnalysis {
     /// Plain-text version, for pasting into a ticket or mail.
     public var report: String {
         var lines: [String] = []
-        if let verifiedDomain { lines += ["Sender verified: \(verifiedDomain)", ""] }
-        if !findings.isEmpty {
-            lines.append("Findings")
-            lines += findings.map { "  \($0.severity == .warning ? "[!]" : "[i]") \($0.title). \($0.detail)" }
-            lines.append("")
-        }
+        lines += [verdict.title + ". " + verdict.summary, ""]
+        lines += DeliveryCheck.reportLines(checks)
         lines.append("Authentication" + (authServer.map { " (checked by \($0))" } ?? ""))
         lines += authResults.map { result in
             "  \(result.method.title): \(result.result)"

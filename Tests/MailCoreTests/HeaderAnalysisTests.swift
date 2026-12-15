@@ -6,7 +6,14 @@ final class HeaderAnalysisTests: XCTestCase {
         HeaderAnalysis(message: try MailParser.parse(data: Data((headers + "\n\nBody").utf8)))
     }
 
-    private func titles(_ analysis: HeaderAnalysis) -> [String] { analysis.findings.map(\.title) }
+    /// Titles of the checks that count against the mail, in order.
+    private func titles(_ analysis: HeaderAnalysis) -> [String] {
+        analysis.checks.filter { $0.status >= .warning }.map(\.title)
+    }
+
+    private func status(_ analysis: HeaderAnalysis, _ id: String) -> DeliveryCheck.Status? {
+        analysis.checks.first { $0.id == id }?.status
+    }
 
     func testVerifiedMailWithRoute() throws {
         let analysis = try analyze("""
@@ -25,7 +32,11 @@ final class HeaderAnalysisTests: XCTestCase {
         Date: Tue, 1 Dec 2026 18:00:00 +0000
         """)
         XCTAssertEqual(analysis.verifiedDomain, "example.com")
-        XCTAssertEqual(titles(analysis), [])
+        XCTAssertEqual(titles(analysis), ["Message format"], "Only the missing Message-ID")
+        XCTAssertEqual(analysis.inboundHop?.by, "mx.google.com")
+        XCTAssertEqual(analysis.inboundHop?.reverseDNS, .name("mail.example.com"))
+        XCTAssertEqual(status(analysis, "server.rdns"), .pass)
+        XCTAssertEqual(status(analysis, "server.tls"), .pass)
         XCTAssertEqual(analysis.authServer, "mx.google.com")
         XCTAssertEqual(analysis.authResults.map(\.method), [.spf, .dkim, .dmarc])
         XCTAssertEqual(analysis.authResults.map(\.domain), ["mail.example.com", "example.com", "example.com"])
@@ -60,8 +71,10 @@ final class HeaderAnalysisTests: XCTestCase {
         Reply-To: x@evil.test
         """)
         XCTAssertNil(analysis.verifiedDomain, "A lower DMARC result must not override the topmost one")
-        XCTAssertEqual(titles(analysis), ["The sender's name shows a different address", "DMARC failed",
-                                          "Replies go to a different domain", "Bounces go to a different domain"])
+        XCTAssertEqual(titles(analysis), ["DMARC failed", "The sender's name shows a different address",
+                                          "Replies go to a different domain", "Bounces go to a different domain",
+                                          "Message format"])
+        XCTAssertEqual(status(analysis, "auth.dmarc"), .info, "A failed DMARC counts once, as the sender check")
     }
 
     func testResultsOfOtherServersAreIgnored() throws {
@@ -72,7 +85,8 @@ final class HeaderAnalysisTests: XCTestCase {
         """)
         XCTAssertEqual(analysis.authResults.map(\.method), [.spf])
         XCTAssertNil(analysis.verifiedDomain)
-        XCTAssertEqual(titles(analysis), ["The sender isn't verified"])
+        XCTAssertEqual(status(analysis, "sender.verified"), .fail)
+        XCTAssertEqual(status(analysis, "auth.spf"), .fail)
     }
 
     func testPassForAnotherDomainDoesNotVerify() throws {
@@ -81,7 +95,7 @@ final class HeaderAnalysisTests: XCTestCase {
         From: a@example.co.uk
         """)
         XCTAssertNil(analysis.verifiedDomain)
-        XCTAssertEqual(titles(analysis), ["The sender isn't verified"])
+        XCTAssertEqual(analysis.checks.first?.title, "Sender not verified")
     }
 
     func testForwardedMailKeepsVerification() throws {
@@ -90,7 +104,8 @@ final class HeaderAnalysisTests: XCTestCase {
         From: a@example.com
         """)
         XCTAssertEqual(analysis.verifiedDomain, "example.com")
-        XCTAssertEqual(titles(analysis), ["SPF failed"])
+        XCTAssertEqual(titles(analysis), ["SPF failed", "Message format"])
+        XCTAssertEqual(status(analysis, "auth.spf"), .warning, "DMARC passed through DKIM")
     }
 
     func testInternalExchangeMailIsNotFlagged() throws {
@@ -100,9 +115,10 @@ final class HeaderAnalysisTests: XCTestCase {
         From: a@example.com
         """
         let internalMail = try analyze("Received: from A by B with Microsoft SMTP Server id 15; Tue, 1 Dec 2026 10:00:00 +0000\n" + headers)
-        XCTAssertEqual(titles(internalMail), [])
+        XCTAssertEqual(status(internalMail, "sender.verified"), .info)
+        XCTAssertEqual(status(internalMail, "auth.dmarc"), .info)
         // Outside of Exchange anyone can add the header.
-        XCTAssertEqual(titles(try analyze(headers)), ["The sender isn't verified"])
+        XCTAssertEqual(status(try analyze(headers), "sender.verified"), .fail)
     }
 
     func testReceivedSPFFallback() throws {
@@ -127,6 +143,7 @@ final class HeaderAnalysisTests: XCTestCase {
         XCTAssertEqual(analysis.totalTime, 0)
         XCTAssertEqual(HeaderAnalysis.delayText(-2), "clock 2s behind")
         XCTAssertEqual(titles(analysis), ["The date doesn't match the delivery"])
+        XCTAssertEqual(analysis.verdict.title, "No problems, 1 warning")
     }
 
     func testMalformedHeadersDoNotCrash() throws {
@@ -135,6 +152,60 @@ final class HeaderAnalysisTests: XCTestCase {
             let analysis = try analyze(header + "\nFrom: @")
             XCTAssertFalse(analysis.report.isEmpty)
         }
+    }
+
+    func testNewsletterRequirements() throws {
+        let headers = """
+        Received: from out.mailer.test (out.mailer.test [192.0.2.7]) by mx.example.org with ESMTP; Tue, 1 Dec 2026 10:00:00 +0000
+        Authentication-Results: mx.example.org; spf=pass smtp.mailfrom=bounce.shop.test; dkim=pass header.d=shop.test; dmarc=pass (p=NONE) header.from=shop.test
+        Received: from x (unknown [198.51.100.9]) by out.mailer.test with ESMTP; Tue, 1 Dec 2026 09:59:59 +0000
+        From: Shop <news@shop.test>
+        Date: Tue, 1 Dec 2026 10:00:00 +0000
+        Message-ID: <1@shop.test>
+        X-Spam-Status: No, score=-0.4 required=5.0 tests=DKIM_VALID
+        X-Forefront-Antispam-Report: CIP:192.0.2.7;SFV:NSPM;SCL:5;
+        """
+        let analysis = try analyze(headers + "\nList-Unsubscribe: <mailto:u@shop.test>")
+        XCTAssertEqual(status(analysis, "auth.dmarc"), .warning, "p=none")
+        XCTAssertEqual(status(analysis, "bulk.unsubscribe"), .fail)
+        XCTAssertEqual(status(analysis, "server.tls"), .warning)
+        XCTAssertEqual(status(analysis, "server.rdns"), .pass, "Only the handover to the recipient counts, not internal hops")
+        XCTAssertEqual(analysis.spamScores.map(\.status), [.pass, .fail])
+        XCTAssertEqual(status(analysis, "bulk.format"), .pass)
+
+        let oneClick = try analyze(headers + "\nList-Unsubscribe: <https://shop.test/u/1>, <mailto:u@shop.test>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click")
+        XCTAssertEqual(status(oneClick, "bulk.unsubscribe"), .pass)
+        let list = try analyze(headers + "\nList-Unsubscribe: <mailto:u@shop.test>\nList-Post: <mailto:list@shop.test>")
+        XCTAssertEqual(status(list, "bulk.unsubscribe"), .info, "Discussion lists aren't held to the newsletter rule")
+    }
+
+    func testMissingReverseDNS() throws {
+        let analysis = try analyze("""
+        Received: from helo.test (unknown [203.0.113.5]) by mx.example.org with ESMTPS (TLS1.3); Tue, 1 Dec 2026 10:00:00 +0000
+        Authentication-Results: mx.example.org; spf=pass smtp.mailfrom=a.test
+        From: a@a.test
+        """)
+        XCTAssertEqual(status(analysis, "server.rdns"), .fail)
+        XCTAssertEqual(status(analysis, "server.tls"), .pass)
+    }
+
+    func testContentChecks() throws {
+        let html = #"""
+        <html><head><style>.x{}</style></head><body>
+        <a href="https://evil.test/login">www.paypal.com</a>
+        <a href="https://bit.ly/abc">Offer</a> <a href="http://shop.test/a">plain</a>
+        <a href="https://news.shop.test/x">shop.test</a>
+        <img src="cid:a"> <img src="https://t.test/p.gif" width="1" height="1"> <img src="cid:b" alt="Logo">
+        <script>alert(1)</script></body></html>
+        """#
+        let mail = "From: a@shop.test\nContent-Type: text/html\n\n" + html
+        let analysis = HeaderAnalysis(message: try MailParser.parse(data: Data(mail.utf8)))
+        let content = analysis.checks.filter { $0.group == .content }
+        XCTAssertEqual(content.map(\.id), ["content.text", "content.size", "content.alt", "content.images", "content.active",
+                                           "content.misleading", "content.shorteners", "content.http"])
+        XCTAssertEqual(content.first { $0.id == "content.alt" }?.title, "1 image without alt text", "Tracking pixels don't count")
+        XCTAssertTrue(content.first { $0.id == "content.misleading" }!.detail.contains("“www.paypal.com” leads to evil.test"))
+        XCTAssertFalse(content.first { $0.id == "content.misleading" }!.detail.contains("shop.test”"), "Same organization is fine")
     }
 
     func testOrganizationsAndDurations() {
